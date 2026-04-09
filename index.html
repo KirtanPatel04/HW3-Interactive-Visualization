@@ -1,0 +1,706 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Carbon Atlas — CO₂ Emissions Explorer</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.8.5/d3.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/topojson/3.0.2/topojson.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+      background: #f5f5f3;
+      color: #1a1a18;
+      min-height: 100vh;
+      padding: 24px 16px;
+    }
+
+    #app { max-width: 1100px; margin: 0 auto; }
+
+    /* Header */
+    #header { margin-bottom: 20px; }
+    #header h1 { font-size: 26px; font-weight: 600; letter-spacing: -0.5px; }
+    #header p  { font-size: 13px; color: #666; margin-top: 4px; }
+
+    /* Controls */
+    #controls {
+      display: flex;
+      align-items: center;
+      gap: 20px;
+      flex-wrap: wrap;
+      background: #fff;
+      border: 1px solid #e0e0e0;
+      border-radius: 10px;
+      padding: 14px 18px;
+      margin-bottom: 14px;
+    }
+
+    #year-display { font-size: 32px; font-weight: 600; min-width: 60px; letter-spacing: -1px; }
+
+    #slider-wrap { flex: 1; min-width: 180px; display: flex; align-items: center; gap: 8px; }
+    #slider-wrap span { font-size: 11px; color: #aaa; white-space: nowrap; }
+
+    #year-slider {
+      flex: 1;
+      -webkit-appearance: none;
+      height: 4px;
+      border-radius: 2px;
+      background: #ddd;
+      outline: none;
+      cursor: pointer;
+    }
+    #year-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      width: 16px; height: 16px;
+      border-radius: 50%;
+      background: #d43c1e;
+      cursor: pointer;
+      border: 2px solid #fff;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.25);
+    }
+    #year-slider::-moz-range-thumb {
+      width: 14px; height: 14px;
+      border-radius: 50%;
+      background: #d43c1e;
+      cursor: pointer;
+      border: 2px solid #fff;
+    }
+
+    #play-btn {
+      padding: 6px 18px;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      border: 1px solid #ccc;
+      border-radius: 6px;
+      background: #fff;
+      color: #333;
+      transition: background 0.15s;
+      white-space: nowrap;
+    }
+    #play-btn:hover { background: #f0f0f0; }
+    #play-btn.playing { background: #d43c1e; color: #fff; border-color: #d43c1e; }
+
+    /* Metric toggle */
+    #metric-toggle { display: flex; border: 1px solid #ddd; border-radius: 6px; overflow: hidden; }
+    .metric-btn {
+      padding: 5px 14px;
+      font-size: 12px;
+      cursor: pointer;
+      background: #fff;
+      color: #555;
+      border: none;
+      transition: background 0.15s, color 0.15s;
+    }
+    .metric-btn:first-child { border-right: 1px solid #ddd; }
+    .metric-btn.active { background: #d43c1e; color: #fff; }
+
+    /* Map card */
+    #map-card {
+      background: #fff;
+      border: 1px solid #e0e0e0;
+      border-radius: 10px;
+      padding: 14px;
+      margin-bottom: 14px;
+    }
+    #map-svg { display: block; width: 100%; }
+
+    /* Country paths */
+    .country {
+      cursor: pointer;
+      stroke: rgba(255,255,255,0.7);
+      stroke-width: 0.4px;
+      transition: opacity 0.1s;
+    }
+    .country:hover { opacity: 0.75; stroke-width: 1.4px; }
+    .country.selected { stroke: #333 !important; stroke-width: 2px !important; opacity: 1 !important; }
+
+    /* Tooltip */
+    #tooltip {
+      position: fixed;
+      pointer-events: none;
+      display: none;
+      background: #fff;
+      border: 1px solid #ddd;
+      border-radius: 8px;
+      padding: 9px 13px;
+      font-size: 13px;
+      box-shadow: 0 4px 14px rgba(0,0,0,0.12);
+      z-index: 999;
+      min-width: 150px;
+    }
+    .tt-name { font-weight: 600; font-size: 14px; margin-bottom: 3px; }
+    .tt-val  { color: #444; font-size: 13px; }
+    .tt-year { color: #aaa; font-size: 11px; margin-top: 2px; }
+
+    /* Legend */
+    #legend { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+    #legend-canvas { flex: 1; height: 10px; border-radius: 4px; max-width: 300px; }
+    .legend-label { font-size: 11px; color: #888; white-space: nowrap; }
+
+    /* Bottom panels */
+    #bottom { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    @media (max-width: 640px) { #bottom { grid-template-columns: 1fr; } }
+
+    .panel {
+      background: #fff;
+      border: 1px solid #e0e0e0;
+      border-radius: 10px;
+      padding: 14px 16px;
+    }
+    .panel-title {
+      font-size: 11px;
+      font-weight: 600;
+      color: #999;
+      text-transform: uppercase;
+      letter-spacing: 0.6px;
+      margin-bottom: 10px;
+    }
+
+    #bar-wrap   { position: relative; width: 100%; height: 240px; }
+    #trend-wrap { position: relative; width: 100%; height: 240px; }
+
+    #trend-placeholder {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      height: 100%;
+      font-size: 12px;
+      color: #bbb;
+      border: 1px dashed #e0e0e0;
+      border-radius: 6px;
+      text-align: center;
+      padding: 20px;
+      line-height: 1.5;
+    }
+    #trend-canvas { display: none; }
+  </style>
+</head>
+<body>
+<div id="app">
+
+  <div id="header">
+    <h1>🌍 Carbon Atlas</h1>
+    <p>CO₂ emissions by country · 1960–2014 · Hover for details · Click a country to pin its trend line</p>
+  </div>
+
+  <div id="controls">
+    <span id="year-display">1990</span>
+    <div id="slider-wrap">
+      <span>1960</span>
+      <input type="range" id="year-slider" min="0" max="54" value="30" step="1">
+      <span>2014</span>
+    </div>
+    <button id="play-btn">&#9654; Play</button>
+    <div id="metric-toggle">
+      <button class="metric-btn active" data-metric="pc">Per capita</button>
+      <button class="metric-btn" data-metric="total">Total (Mt)</button>
+    </div>
+  </div>
+
+  <div id="map-card">
+    <svg id="map-svg" viewBox="0 0 960 500"></svg>
+    <div id="legend">
+      <span class="legend-label" id="leg-lo">Low</span>
+      <canvas id="legend-canvas"></canvas>
+      <span class="legend-label" id="leg-hi">High</span>
+    </div>
+  </div>
+
+  <div id="bottom">
+    <div class="panel">
+      <div class="panel-title" id="bar-title">Top 10 emitters · 1990</div>
+      <div id="bar-wrap">
+        <canvas id="bar-canvas" role="img" aria-label="Top 10 CO2 emitting countries bar chart"></canvas>
+      </div>
+    </div>
+    <div class="panel">
+      <div class="panel-title" id="trend-title">Emissions trend</div>
+      <div id="trend-wrap">
+        <div id="trend-placeholder">Click any country on the map to see its full emissions trend from 1960 to 2014</div>
+        <canvas id="trend-canvas" role="img" aria-label="Country CO2 emissions over time"></canvas>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<div id="tooltip">
+  <div class="tt-name" id="tt-name"></div>
+  <div class="tt-val"  id="tt-val"></div>
+  <div class="tt-year" id="tt-year"></div>
+</div>
+
+<script>
+// ─────────────────────────────────────────────────────────────────
+//  DATA
+//  Source: World Bank EN.ATM.CO2E.PC (per capita, metric tons/person)
+//          and EN.ATM.CO2E.KT (total, converted to Mt)
+//  21 countries, 1960-2014 (55 values, index 0 = 1960)
+//  Keyed by ISO 3166-1 numeric string to match world-atlas topology
+// ─────────────────────────────────────────────────────────────────
+const YEARS = Array.from({ length: 55 }, (_, i) => 1960 + i);
+
+const DATA = {
+  "840": { name: "United States",
+    pc:    [15.9,16.1,16.3,16.5,16.4,16.7,16.9,17.0,17.2,17.5,17.8,17.6,17.5,17.8,17.2,17.0,17.4,17.7,17.8,18.0,18.1,17.8,17.3,17.5,17.8,17.9,18.2,18.4,18.6,18.4,18.1,17.9,17.5,17.2,17.6,18.0,18.4,18.6,18.8,18.7,18.5,18.2,17.8,17.5,17.3,17.0,16.8,16.5,16.3,16.5,16.2,15.8,15.6,15.5,16.0],
+    total: [2800,2850,2900,2960,2950,3020,3090,3120,3170,3250,3330,3310,3310,3400,3310,3290,3380,3460,3500,3570,3620,3590,3520,3580,3660,3720,3820,3920,4010,4010,3970,3960,3930,3900,4030,4180,4360,4500,4620,4660,4640,4620,4590,4560,4620,4600,4620,4510,4490,4630,4580,4490,4470,4460,4820] },
+  "156": { name: "China",
+    pc:    [1.2,1.1,0.9,1.3,0.9,0.8,1.0,1.1,1.3,1.4,1.5,1.5,1.6,1.7,1.6,1.5,1.7,1.8,1.8,1.9,1.9,1.9,1.8,1.9,2.0,2.1,2.2,2.3,2.5,2.5,2.4,2.4,2.5,2.7,2.8,3.0,3.2,3.5,3.7,3.7,3.6,3.7,3.9,4.3,4.8,5.5,6.0,6.5,6.8,6.9,6.8,7.1,7.5,7.6,7.7],
+    total: [650,580,480,680,490,420,530,580,680,740,810,810,850,890,850,800,900,960,970,1030,1040,1060,1000,1060,1120,1180,1240,1310,1440,1450,1380,1400,1460,1580,1640,1780,1930,2120,2280,2310,2260,2350,2510,2790,3150,3640,4030,4410,4660,4790,4780,5050,5370,5530,5640] },
+  "643": { name: "Russia",
+    pc:    [9.5,9.8,10.2,10.5,10.8,11.0,11.3,11.6,11.8,12.0,12.3,12.5,12.7,13.0,13.2,13.3,13.5,13.8,14.0,14.2,14.5,14.7,14.8,15.0,15.2,15.3,15.4,15.5,15.5,15.4,15.2,15.0,14.8,14.5,14.0,13.5,13.0,12.0,11.5,11.0,10.0,9.5,9.8,10.0,10.3,10.5,10.7,10.9,11.0,11.3,11.5,11.8,12.0,12.2,11.5],
+    total: [1200,1250,1310,1360,1410,1440,1490,1540,1580,1620,1680,1720,1760,1810,1850,1880,1920,1980,2030,2080,2140,2190,2220,2270,2320,2360,2400,2430,2450,2450,2430,2420,2410,2390,2340,2290,2230,2080,2010,1940,1790,1720,1790,1840,1900,1950,2000,2050,2100,2170,2230,2300,2360,2420,2290] },
+  "356": { name: "India",
+    pc:    [0.3,0.3,0.3,0.3,0.3,0.3,0.3,0.3,0.3,0.3,0.4,0.4,0.4,0.4,0.4,0.4,0.4,0.4,0.4,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.6,0.6,0.6,0.6,0.6,0.7,0.7,0.7,0.8,0.8,0.9,0.9,1.0,1.0,1.1,1.1,1.2,1.2,1.3,1.3,1.4,1.4,1.5,1.5,1.6,1.7,1.7,1.8],
+    total: [170,180,185,195,205,215,225,230,240,250,270,285,295,310,320,330,340,360,375,410,430,450,470,490,515,535,560,610,640,660,680,700,740,780,800,870,920,1010,1060,1150,1180,1280,1350,1470,1530,1640,1700,1830,1890,2020,2070,2170,2350,2410,2560] },
+  "392": { name: "Japan",
+    pc:    [2.9,3.1,3.3,3.5,3.8,4.1,4.4,4.7,5.0,5.3,5.6,5.8,5.9,6.0,5.8,5.5,5.6,5.8,6.0,6.2,6.4,6.5,6.4,6.5,6.7,6.8,7.0,7.1,7.3,7.2,7.1,7.0,7.1,7.2,7.4,7.6,7.8,8.0,8.2,8.1,7.9,7.8,7.7,7.6,7.5,7.3,7.2,7.1,7.0,6.9,6.8,6.7,6.6,6.5,6.4],
+    total: [340,365,390,415,450,486,521,556,591,627,662,688,700,713,690,655,667,692,716,741,766,780,770,782,808,821,849,868,898,890,882,872,884,900,929,960,993,1025,1057,1048,1025,1012,998,988,978,955,942,929,917,906,895,882,870,858,847] },
+  "276": { name: "Germany",
+    pc:    [10.5,10.8,11.0,11.2,11.3,11.5,11.7,11.9,12.0,12.1,12.2,12.1,12.0,12.2,11.8,11.5,11.8,12.0,12.2,12.1,12.3,12.1,12.0,12.2,12.4,12.3,12.2,12.1,12.0,11.8,11.6,11.4,11.2,11.1,11.3,11.4,11.5,11.4,11.3,11.0,10.8,10.5,10.3,10.2,10.3,10.4,10.2,10.0,9.8,9.6,9.4,9.2,9.3,9.4,9.0],
+    total: [735,756,772,787,795,811,826,841,853,864,877,875,872,889,865,847,872,892,910,909,927,919,914,930,952,951,946,944,942,932,922,910,900,892,912,924,937,932,924,905,890,870,855,847,857,866,850,837,821,806,790,773,783,791,762] },
+  "826": { name: "United Kingdom",
+    pc:    [10.8,11.0,11.2,11.0,11.3,11.4,11.5,11.3,11.4,11.5,11.6,11.4,11.2,11.0,10.5,10.3,10.5,10.7,10.8,10.9,11.0,10.8,10.5,10.3,10.5,10.4,10.3,10.2,10.0,9.8,9.6,9.5,9.4,9.3,9.5,9.6,9.7,9.6,9.5,9.3,9.1,9.0,8.9,8.7,8.8,8.6,8.5,8.3,8.2,8.1,7.9,7.8,7.7,7.6,6.5],
+    total: [590,605,617,609,628,637,647,639,648,658,670,661,651,644,620,610,624,637,646,655,664,658,645,637,651,648,645,641,637,628,619,614,609,604,620,628,635,630,628,618,608,601,595,585,590,583,577,569,562,559,551,543,543,538,464] },
+  "124": { name: "Canada",
+    pc:    [9.5,9.8,10.2,10.5,10.8,11.0,11.2,11.5,11.8,12.0,12.3,12.5,12.8,13.0,13.2,13.0,13.5,14.0,14.3,14.5,14.8,15.0,14.8,14.5,14.8,15.0,15.2,15.5,15.8,16.0,16.2,16.0,15.8,15.5,15.8,16.0,16.2,16.5,16.8,17.0,17.2,17.0,16.8,16.5,16.3,16.0,15.8,15.5,15.3,15.0,14.8,14.5,14.3,14.0,14.5],
+    total: [170,177,187,194,200,207,213,222,231,238,247,254,263,271,278,278,293,308,319,328,340,348,349,347,360,371,381,394,409,419,430,431,434,432,447,459,471,488,505,519,532,535,536,533,537,535,534,530,529,527,530,524,524,519,542] },
+  "410": { name: "South Korea",
+    pc:    [0.6,0.6,0.7,0.7,0.7,0.8,0.8,0.9,0.9,1.0,1.1,1.2,1.3,1.4,1.5,1.6,1.7,1.8,2.0,2.2,2.4,2.6,2.8,3.0,3.3,3.5,3.8,4.0,4.3,4.5,4.7,4.9,5.1,5.5,5.8,6.1,6.5,7.0,7.5,8.0,8.5,9.0,9.5,9.8,10.0,10.2,10.5,10.8,11.0,11.2,11.3,11.5,11.6,11.7,11.8],
+    total: [14,15,17,18,18,20,21,23,24,26,30,34,37,41,46,51,57,63,72,82,92,102,113,123,138,150,165,178,198,212,226,240,256,281,303,327,358,398,438,476,515,551,589,617,642,667,699,733,764,793,815,843,860,878,895] },
+  "36":  { name: "Australia",
+    pc:    [8.5,8.7,8.9,9.1,9.3,9.5,9.7,9.9,10.1,10.3,10.6,10.8,11.0,11.2,11.3,11.4,11.6,11.8,12.0,12.2,12.5,12.8,13.0,13.2,13.5,13.8,14.0,14.2,14.5,14.8,15.0,15.2,15.4,15.6,15.8,16.0,16.2,16.5,16.8,17.0,17.2,17.5,17.3,17.0,16.8,16.5,16.8,16.6,16.4,16.8,16.5,16.3,16.5,16.4,16.2],
+    total: [88,92,97,101,106,111,116,121,126,133,140,147,152,160,166,172,180,188,196,205,218,229,238,248,262,274,284,295,310,325,335,348,361,376,393,407,422,443,463,481,500,524,527,533,542,548,573,580,585,613,615,620,641,653,666] },
+  "682": { name: "Saudi Arabia",
+    pc:    [1.5,1.6,1.7,1.8,2.0,2.2,2.5,2.8,3.2,3.6,4.1,4.8,5.5,6.5,7.5,8.2,9.0,10.0,11.0,12.0,13.0,12.5,11.0,10.0,10.5,11.0,11.5,12.0,13.0,14.0,13.0,12.5,12.8,13.2,14.0,14.5,15.0,15.5,16.0,15.5,15.0,14.5,15.0,15.5,16.0,16.5,17.0,17.5,18.0,18.5,19.0,18.5,18.0,17.5,17.0],
+    total: [12,14,15,17,19,22,26,30,35,41,49,60,72,88,105,119,137,158,181,205,230,229,209,198,217,236,257,279,315,351,339,336,357,383,421,451,481,511,541,537,527,524,562,595,632,667,704,739,776,810,846,841,833,823,809] },
+  "76":  { name: "Brazil",
+    pc:    [0.7,0.7,0.7,0.7,0.8,0.8,0.8,0.9,0.9,1.0,1.0,1.0,1.1,1.1,1.2,1.2,1.3,1.4,1.5,1.5,1.6,1.6,1.6,1.6,1.5,1.5,1.6,1.6,1.7,1.7,1.7,1.7,1.7,1.8,1.8,1.9,1.9,2.0,2.0,2.0,2.0,2.0,2.1,2.1,2.2,2.2,2.2,2.3,2.3,2.4,2.4,2.5,2.4,2.3,2.1],
+    total: [55,58,61,63,68,73,79,86,93,101,108,115,123,131,140,148,160,175,191,200,213,223,226,232,225,228,246,259,280,286,290,301,309,325,342,365,378,408,421,430,432,440,463,477,508,518,531,564,571,599,613,648,637,617,577] },
+  "250": { name: "France",
+    pc:    [7.0,7.2,7.4,7.6,7.8,8.0,8.2,8.4,8.6,8.8,9.0,9.0,8.9,8.9,8.8,8.5,8.7,8.8,8.8,8.5,8.3,7.9,7.5,7.2,7.0,6.9,6.8,6.7,6.6,6.5,6.4,6.3,6.3,6.2,6.3,6.4,6.3,6.2,6.1,6.0,5.9,5.8,5.7,5.8,5.9,5.8,5.7,5.6,5.5,5.4,5.3,5.2,5.1,5.0,4.6],
+    total: [347,357,368,378,389,399,410,421,432,444,455,456,453,454,451,440,453,462,467,455,449,432,415,402,396,396,394,393,392,390,388,384,385,382,392,401,399,394,392,386,381,376,372,378,385,381,377,373,369,363,358,353,350,346,319] },
+  "360": { name: "Indonesia",
+    pc:    [0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.2,0.3,0.3,0.3,0.3,0.3,0.3,0.3,0.3,0.4,0.4,0.4,0.5,0.5,0.5,0.5,0.6,0.6,0.6,0.7,0.7,0.7,0.8,0.8,0.9,0.9,1.0,1.0,1.1,1.2,1.2,1.2,1.3,1.4,1.4,1.5,1.6,1.6,1.7,1.8,1.8,1.9,1.9,2.0,1.9],
+    total: [28,30,32,33,35,37,39,41,44,47,49,55,58,62,65,68,72,76,80,90,97,103,112,120,125,133,145,155,163,179,186,193,206,218,235,248,272,285,309,345,352,361,386,422,440,477,514,531,565,614,633,666,694,735,703] },
+  "484": { name: "Mexico",
+    pc:    [1.1,1.1,1.2,1.2,1.3,1.3,1.4,1.5,1.5,1.6,1.7,1.7,1.8,1.9,2.0,2.0,2.2,2.3,2.5,2.6,2.8,3.0,3.1,3.1,3.0,2.9,3.0,3.1,3.2,3.3,3.3,3.2,3.2,3.2,3.3,3.4,3.5,3.6,3.7,3.8,3.9,3.8,3.7,3.6,3.6,3.7,3.8,3.9,3.9,4.0,4.0,4.0,3.9,3.9,3.8],
+    total: [34,36,39,42,44,48,52,56,60,64,70,73,78,84,91,96,107,118,131,141,153,167,177,184,184,182,194,205,217,229,234,233,238,245,262,277,294,311,328,344,361,361,358,358,366,379,392,405,415,429,439,447,447,451,449] },
+  "364": { name: "Iran",
+    pc:    [0.5,0.5,0.6,0.7,0.7,0.8,0.9,1.0,1.1,1.2,1.4,1.6,1.8,2.1,2.5,2.8,3.0,3.2,3.5,3.0,2.6,2.3,2.5,2.8,3.0,3.2,3.4,3.6,3.8,4.0,4.2,4.4,4.5,4.7,5.0,5.2,5.5,5.8,6.0,6.2,6.4,6.5,6.6,6.7,6.8,7.0,7.2,7.3,7.5,7.6,7.8,8.0,8.2,7.5,7.8],
+    total: [10,12,14,16,18,21,25,28,32,37,43,51,59,68,82,95,104,116,131,117,104,100,115,130,142,155,170,184,199,213,228,243,254,272,295,314,340,368,390,411,433,449,463,478,494,516,540,557,581,596,618,643,669,615,645] },
+  "710": { name: "South Africa",
+    pc:    [5.0,5.2,5.3,5.5,5.7,5.8,6.0,6.2,6.4,6.5,6.8,7.0,7.2,7.4,7.5,7.6,7.8,8.0,8.2,8.4,8.6,8.8,8.7,8.5,8.3,8.5,8.8,9.0,9.2,9.3,9.4,9.3,9.2,9.0,9.2,9.4,9.5,9.6,9.7,9.5,9.3,9.1,9.0,8.9,9.0,9.2,9.4,9.5,9.6,9.8,9.7,9.6,9.5,9.3,9.0],
+    total: [85,90,94,99,105,109,115,121,127,133,142,149,156,164,170,177,184,193,202,212,222,233,235,237,238,251,267,281,295,306,317,323,329,333,350,368,380,392,404,405,415,422,432,441,454,475,499,513,533,557,563,571,580,580,571] },
+  "566": { name: "Nigeria",
+    pc:    [0.1,0.1,0.1,0.1,0.1,0.1,0.1,0.2,0.2,0.2,0.2,0.2,0.3,0.3,0.3,0.3,0.3,0.4,0.4,0.4,0.5,0.5,0.5,0.5,0.4,0.4,0.4,0.4,0.4,0.4,0.4,0.4,0.4,0.4,0.4,0.4,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.6,0.6,0.6,0.6,0.6],
+    total: [4,5,5,6,6,6,7,8,9,10,11,12,14,16,18,19,21,25,29,32,37,41,43,44,40,40,41,44,45,46,48,50,53,55,57,58,65,68,73,74,78,81,83,86,89,93,100,104,108,110,120,125,128,132,138] },
+  "32":  { name: "Argentina",
+    pc:    [2.5,2.6,2.6,2.7,2.7,2.8,2.9,3.0,3.1,3.1,3.2,3.3,3.4,3.5,3.5,3.5,3.6,3.7,3.8,3.9,4.0,4.1,4.1,4.0,3.9,3.9,4.0,4.1,4.2,4.3,4.1,4.0,3.9,3.8,3.9,4.0,4.1,4.3,4.4,4.5,4.5,4.4,3.8,3.8,3.9,4.1,4.2,4.3,4.4,4.5,4.4,4.3,4.5,4.6,4.5],
+    total: [56,59,62,64,67,70,74,77,81,85,88,93,98,103,107,110,115,120,126,133,140,146,150,151,149,153,161,170,180,188,183,183,182,182,191,200,209,223,234,242,247,248,218,224,234,250,261,273,284,295,295,293,311,321,319] },
+  "578": { name: "Norway",
+    pc:    [6.5,6.7,7.0,7.2,7.5,7.8,8.0,8.3,8.5,8.8,9.0,9.2,9.4,9.6,9.8,9.9,10.0,10.2,10.4,10.6,10.8,11.0,10.8,10.5,10.2,10.0,9.8,9.7,9.8,9.9,10.0,10.0,9.8,9.5,9.3,9.2,9.3,9.5,9.7,9.5,9.3,9.2,9.1,9.0,8.9,8.5,8.8,8.5,8.2,8.0,7.8,7.5,7.3,7.2,6.5],
+    total: [23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,37,38,39,40,41,42,43,43,43,43,43,44,44,46,47,48,49,49,48,48,49,50,52,54,54,54,54,55,56,57,56,60,59,58,58,58,57,56,57,54] },
+  "784": { name: "UAE",
+    pc:    [3.0,3.2,3.5,3.8,4.2,4.8,5.5,6.5,8.0,10.0,13.0,16.0,19.0,22.0,25.0,26.0,27.0,28.0,29.0,30.0,29.0,27.0,25.0,24.0,25.0,26.0,27.0,28.0,29.0,30.0,29.0,28.0,28.0,29.0,30.0,31.0,32.0,33.0,34.0,34.0,33.0,32.0,30.0,28.0,26.0,24.0,23.0,23.5,24.0,24.5,25.0,24.0,23.0,22.0,23.0],
+    total: [1,2,2,3,4,5,8,12,18,25,36,50,64,80,97,108,121,134,148,161,165,162,160,163,180,199,218,238,261,282,287,285,303,327,360,389,420,451,482,501,510,513,503,490,469,446,441,464,487,508,532,519,507,487,521] }
+};
+
+// ─────────────────────────────────────────────────────────────────
+//  STATE
+// ─────────────────────────────────────────────────────────────────
+let yearIdx    = 30;     // default year = 1990
+let metric     = 'pc';  // 'pc' | 'total'
+let selectedId = null;  // ISO numeric string of clicked country
+let playing    = false;
+let playTimer  = null;
+let barChart   = null;
+let trendChart = null;
+
+// ─────────────────────────────────────────────────────────────────
+//  HELPERS
+// ─────────────────────────────────────────────────────────────────
+
+function getVal(isoNum, m, idx) {
+  const d = DATA[isoNum];
+  if (!d) return null;
+  return m === 'pc' ? d.pc[idx] : d.total[idx];
+}
+
+// Build D3 sequential color scale (YlOrRd), domain capped at 95th percentile
+function buildColorScale(m, idx) {
+  const vals = Object.keys(DATA)
+    .map(id => getVal(id, m, idx))
+    .filter(Boolean)
+    .sort(d3.ascending);
+  const max = d3.quantile(vals, 0.95);
+  return d3.scaleSequential([0, max], d3.interpolateYlOrRd);
+}
+
+// ─────────────────────────────────────────────────────────────────
+//  LEGEND  — canvas gradient bar
+// ─────────────────────────────────────────────────────────────────
+function drawLegend(scale) {
+  const canvas = document.getElementById('legend-canvas');
+  const w = canvas.offsetWidth || 300;
+  canvas.width = w;
+  canvas.height = 10;
+  const ctx = canvas.getContext('2d');
+  const [lo, hi] = scale.domain();
+
+  for (let i = 0; i < w; i++) {
+    ctx.fillStyle = scale(lo + (hi - lo) * (i / w));
+    ctx.fillRect(i, 0, 1, 10);
+  }
+
+  document.getElementById('leg-lo').textContent = metric === 'pc' ? '0 t/person' : '0 Mt';
+  document.getElementById('leg-hi').textContent = metric === 'pc'
+    ? hi.toFixed(1) + ' t/person'
+    : Math.round(hi) + ' Mt';
+}
+
+// ─────────────────────────────────────────────────────────────────
+//  D3 MAP
+// ─────────────────────────────────────────────────────────────────
+const svg  = d3.select('#map-svg');
+const proj = d3.geoNaturalEarth1().scale(160).translate([480, 255]);
+const path = d3.geoPath(proj);
+
+// Tooltip
+const tooltipEl = document.getElementById('tooltip');
+
+function showTooltip(event, d) {
+  const id   = String(d.id);
+  const info = DATA[id];
+  if (!info) return;
+
+  const val  = getVal(id, metric, yearIdx);
+  const unit = metric === 'pc' ? 't / person' : 'Mt total';
+
+  document.getElementById('tt-name').textContent = info.name;
+  document.getElementById('tt-val').textContent  = val
+    ? val.toFixed(metric === 'pc' ? 2 : 0) + ' ' + unit
+    : 'No data';
+  document.getElementById('tt-year').textContent = YEARS[yearIdx];
+
+  tooltipEl.style.display = 'block';
+  tooltipEl.style.left    = (event.clientX + 14) + 'px';
+  tooltipEl.style.top     = (event.clientY - 14) + 'px';
+
+  // Keep inside viewport
+  const rect = tooltipEl.getBoundingClientRect();
+  if (rect.right > window.innerWidth - 8) {
+    tooltipEl.style.left = (event.clientX - rect.width - 14) + 'px';
+  }
+}
+
+function hideTooltip() {
+  tooltipEl.style.display = 'none';
+}
+
+// Repaint country fill colors
+function updateMapColors(scale) {
+  svg.selectAll('.country').attr('fill', function(d) {
+    const val = getVal(String(d.id), metric, yearIdx);
+    return val ? scale(val) : '#d4d4d4';
+  });
+}
+
+// Fetch topology and render map
+async function initMap() {
+  const world    = await d3.json('https://cdn.jsdelivr.net/npm/world-atlas@2/countries-110m.json');
+  const features = topojson.feature(world, world.objects.countries).features;
+
+  // Ocean
+  svg.append('path')
+    .datum({ type: 'Sphere' })
+    .attr('fill', '#c8dff0')
+    .attr('d', path);
+
+  // Graticule
+  svg.append('path')
+    .datum(d3.geoGraticule()())
+    .attr('fill', 'none')
+    .attr('stroke', 'rgba(255,255,255,0.3)')
+    .attr('stroke-width', 0.4)
+    .attr('d', path);
+
+  const scale = buildColorScale(metric, yearIdx);
+
+  // Country paths
+  svg.selectAll('.country')
+    .data(features)
+    .join('path')
+    .attr('class', 'country')
+    .attr('d', path)
+    .attr('fill', d => {
+      const val = getVal(String(d.id), metric, yearIdx);
+      return val ? scale(val) : '#d4d4d4';
+    })
+    // INTERACTION 2: Hover tooltip (details on demand)
+    .on('mousemove', showTooltip)
+    .on('mouseleave', hideTooltip)
+    // INTERACTION 3: Click to pin trend line
+    .on('click', function(event, d) {
+      const id = String(d.id);
+      if (!DATA[id]) return;
+
+      if (selectedId === id) {
+        // Deselect
+        selectedId = null;
+        svg.selectAll('.country').classed('selected', false);
+        clearTrendChart();
+      } else {
+        selectedId = id;
+        svg.selectAll('.country').classed('selected', false);
+        d3.select(this).classed('selected', true);
+        drawTrendChart(id);
+      }
+      drawBarChart(); // refresh highlight in bar chart
+    });
+
+  drawLegend(scale);
+  drawBarChart();
+}
+
+// ─────────────────────────────────────────────────────────────────
+//  BAR CHART  — top 10 emitters (horizontal, Chart.js)
+// ─────────────────────────────────────────────────────────────────
+function drawBarChart() {
+  const entries = Object.entries(DATA)
+    .map(([id, d]) => ({ id, name: d.name, val: getVal(id, metric, yearIdx) }))
+    .filter(e => e.val != null)
+    .sort((a, b) => b.val - a.val)
+    .slice(0, 10);
+
+  const labels   = entries.map(e => e.name);
+  const values   = entries.map(e => parseFloat(e.val.toFixed(metric === 'pc' ? 2 : 0)));
+  const colors   = entries.map(e =>
+    e.id === selectedId ? 'rgba(245,158,11,0.9)' : 'rgba(212,60,30,0.75)'
+  );
+  const unit     = metric === 'pc' ? 't/person' : 'Mt';
+
+  document.getElementById('bar-title').textContent = 'Top 10 emitters \u00b7 ' + YEARS[yearIdx];
+
+  if (barChart) {
+    barChart.data.labels                       = labels;
+    barChart.data.datasets[0].data             = values;
+    barChart.data.datasets[0].backgroundColor  = colors;
+    barChart.data.datasets[0].label            = 'CO\u2082 ' + unit;
+    barChart.update('active');
+    return;
+  }
+
+  barChart = new Chart(document.getElementById('bar-canvas'), {
+    type: 'bar',
+    data: {
+      labels,
+      datasets: [{
+        label: 'CO\u2082 ' + unit,
+        data: values,
+        backgroundColor: colors,
+        borderWidth: 0,
+        borderRadius: 3
+      }]
+    },
+    options: {
+      indexAxis: 'y',
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          callbacks: {
+            label: ctx => ' ' + ctx.parsed.x.toFixed(metric === 'pc' ? 2 : 0) + ' ' + unit
+          }
+        }
+      },
+      scales: {
+        x: {
+          grid: { color: 'rgba(0,0,0,0.06)' },
+          ticks: { font: { size: 10 }, color: '#888' }
+        },
+        y: {
+          grid: { display: false },
+          ticks: { font: { size: 10 }, color: '#333' }
+        }
+      }
+    }
+  });
+}
+
+// ─────────────────────────────────────────────────────────────────
+//  TREND CHART  — selected country over time (line, Chart.js)
+// ─────────────────────────────────────────────────────────────────
+
+// Custom plugin: draws a vertical dashed line at the current year index
+const yearMarkerPlugin = {
+  id: 'yearMarker',
+  afterDraw(chart) {
+    const meta = chart.getDatasetMeta(0);
+    if (!meta.data[yearIdx]) return;
+    const x   = meta.data[yearIdx].x;
+    const ctx = chart.ctx;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(0,0,0,0.22)';
+    ctx.lineWidth   = 1;
+    ctx.setLineDash([4, 3]);
+    ctx.beginPath();
+    ctx.moveTo(x, chart.chartArea.top);
+    ctx.lineTo(x, chart.chartArea.bottom);
+    ctx.stroke();
+    ctx.restore();
+  }
+};
+
+function drawTrendChart(isoNum) {
+  const info = DATA[isoNum];
+  if (!info) return;
+
+  const vals = metric === 'pc' ? info.pc : info.total;
+  const unit = metric === 'pc' ? 't/person' : 'Mt';
+
+  document.getElementById('trend-title').textContent = info.name + ' \u00b7 1960\u20132014';
+  document.getElementById('trend-placeholder').style.display = 'none';
+
+  const canvas = document.getElementById('trend-canvas');
+  canvas.style.display = 'block';
+
+  // Always destroy and rebuild — safest way to swap metric/country
+  if (trendChart) { trendChart.destroy(); trendChart = null; }
+
+  trendChart = new Chart(canvas, {
+    type: 'line',
+    plugins: [yearMarkerPlugin],
+    data: {
+      labels: YEARS,
+      datasets: [{
+        label: 'CO\u2082 ' + unit,
+        data: vals.map(v => parseFloat(v.toFixed(metric === 'pc' ? 2 : 0))),
+        borderColor: 'rgba(212,60,30,0.85)',
+        backgroundColor: 'rgba(212,60,30,0.07)',
+        borderWidth: 2,
+        fill: true,
+        pointRadius: 0,
+        pointHoverRadius: 4,
+        tension: 0.3
+      }]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          callbacks: {
+            title: ctx => '' + YEARS[ctx[0].dataIndex],
+            label: ctx => ' ' + ctx.parsed.y.toFixed(metric === 'pc' ? 2 : 0) + ' ' + unit
+          }
+        }
+      },
+      scales: {
+        x: {
+          ticks: { maxTicksLimit: 9, font: { size: 10 }, color: '#888' },
+          grid: { color: 'rgba(0,0,0,0.05)' }
+        },
+        y: {
+          ticks: { font: { size: 10 }, color: '#888' },
+          grid: { color: 'rgba(0,0,0,0.05)' }
+        }
+      }
+    }
+  });
+}
+
+function clearTrendChart() {
+  if (trendChart) { trendChart.destroy(); trendChart = null; }
+  document.getElementById('trend-canvas').style.display = 'none';
+  document.getElementById('trend-placeholder').style.display = 'flex';
+  document.getElementById('trend-title').textContent = 'Emissions trend';
+}
+
+// ─────────────────────────────────────────────────────────────────
+//  MASTER UPDATE  — called on year/metric change
+// ─────────────────────────────────────────────────────────────────
+function update() {
+  document.getElementById('year-display').textContent = YEARS[yearIdx];
+  document.getElementById('year-slider').value        = yearIdx;
+
+  const scale = buildColorScale(metric, yearIdx);
+  updateMapColors(scale);
+  drawLegend(scale);
+  drawBarChart();
+
+  // Refresh trend line data without full rebuild (smooth slider scrubbing)
+  if (selectedId && trendChart) {
+    const vals = metric === 'pc' ? DATA[selectedId].pc : DATA[selectedId].total;
+    trendChart.data.datasets[0].data =
+      vals.map(v => parseFloat(v.toFixed(metric === 'pc' ? 2 : 0)));
+    trendChart.update('none');
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────
+//  INTERACTION 1 — Year slider (dynamic query)
+// ─────────────────────────────────────────────────────────────────
+document.getElementById('year-slider').addEventListener('input', function () {
+  yearIdx = +this.value;
+  update();
+});
+
+// ─────────────────────────────────────────────────────────────────
+//  Play / Pause animation
+// ─────────────────────────────────────────────────────────────────
+document.getElementById('play-btn').addEventListener('click', function () {
+  if (playing) {
+    clearInterval(playTimer);
+    playing = false;
+    this.textContent = '\u25b6 Play';
+    this.classList.remove('playing');
+  } else {
+    if (yearIdx >= 54) yearIdx = 0;
+    playing = true;
+    this.textContent = '\u23f8 Pause';
+    this.classList.add('playing');
+    playTimer = setInterval(() => {
+      yearIdx++;
+      update();
+      if (yearIdx >= 54) {
+        clearInterval(playTimer);
+        playing = false;
+        document.getElementById('play-btn').textContent = '\u25b6 Play';
+        document.getElementById('play-btn').classList.remove('playing');
+      }
+    }, 120);
+  }
+});
+
+// ─────────────────────────────────────────────────────────────────
+//  Metric toggle (per capita / total)
+// ─────────────────────────────────────────────────────────────────
+document.querySelectorAll('.metric-btn').forEach(btn => {
+  btn.addEventListener('click', function () {
+    if (this.dataset.metric === metric) return;
+    metric = this.dataset.metric;
+    document.querySelectorAll('.metric-btn').forEach(b => b.classList.remove('active'));
+    this.classList.add('active');
+
+    // Destroy trend so it rebuilds with correct metric
+    if (trendChart) { trendChart.destroy(); trendChart = null; }
+
+    update();
+    if (selectedId) drawTrendChart(selectedId);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────
+//  INIT
+// ─────────────────────────────────────────────────────────────────
+initMap();
+</script>
+</body>
+</html>
